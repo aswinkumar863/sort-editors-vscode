@@ -24,21 +24,47 @@ function sortTabGroupEditors(tabGroups: readonly TabGroup[]) {
         return g.tabs
             .filter(t => t.input instanceof TabInputText)
             .map(t => ({ ...t, uri: (t.input as TabInputText).uri }))
-            .sort((a, b) => b.isPinned ? 1 : collator.compare(formatPath(a.uri.path), formatPath(b.uri.path)));
+            .sort((a, b) => {
+                // Handle pinned editors: pinned editors should always come first
+                if (a.isPinned && !b.isPinned) {
+                    return -1; // a comes before b
+                }
+                if (!a.isPinned && b.isPinned) {
+                    return 1; // b comes before a
+                }
+                if (a.isPinned && b.isPinned) {
+                    return 0; // maintain original order for pinned editors
+                }
+                // Both are unpinned, sort alphabetically
+                return collator.compare(formatPath(a.uri.path), formatPath(b.uri.path));
+            });
     });
 }
 
 export async function sortActiveEditor(openedEditors: Array<String>) {
     const sortedEditors = sortTabGroupEditors([window.tabGroups.activeTabGroup]);
+    
+    // Count pinned editors to determine the starting position for unpinned editors
+    const pinnedEditorsCount = sortedEditors.filter(editor => editor.isPinned).length;
+    let unpinnedEditorIndex = 0;
 
     for (let i = 0; i < sortedEditors.length; i++) {
         if (openedEditors.includes(sortedEditors[i].uri.path)) {
             try {
-                await commands.executeCommand('moveActiveEditor', { to: 'position', value: i + 1 });
+                if (sortedEditors[i].isPinned === false) {
+                    // Position unpinned editors after all pinned editors
+                    await commands.executeCommand('moveActiveEditor', { to: 'position', value: pinnedEditorsCount + unpinnedEditorIndex + 1 });
+                }
+                // If the editor is pinned, don't move it
             } catch (error: any) {
                 window.showErrorMessage(error.message ?? 'Unknown Exception');
             }
             break;
+        }
+        
+        // Count unpinned editors we've passed
+        if (sortedEditors[i].isPinned === false) {
+            unpinnedEditorIndex++;
         }
     }
 }
@@ -48,7 +74,12 @@ export async function sortAllOpenedEditors(tabGroups: readonly TabGroup[]) {
     const lastActiveEditor = window.activeTextEditor;
     const increment = 100 / sortedEditors.length;
 
+    // Count pinned editors to determine the starting position for unpinned editors
+    const pinnedEditorsCount = sortedEditors.filter(editor => editor.isPinned).length;
+
     await window.withProgress(progressOptions, async (progress, cancellationToken) => {
+        let unpinnedEditorIndex = 0;
+        
         for (let i = 0; i < sortedEditors.length; i++) {
             if (cancellationToken.isCancellationRequested) {
                 break;
@@ -59,7 +90,9 @@ export async function sortAllOpenedEditors(tabGroups: readonly TabGroup[]) {
             if (sortedEditors[i].isPinned === false) {
                 try {
                     await window.showTextDocument(sortedEditors[i].uri, { preview: false, viewColumn: sortedEditors[i].group.viewColumn });
-                    await commands.executeCommand('moveActiveEditor', { to: 'position', value: i + 1 });
+                    // Position unpinned editors after all pinned editors
+                    await commands.executeCommand('moveActiveEditor', { to: 'position', value: pinnedEditorsCount + unpinnedEditorIndex + 1 });
+                    unpinnedEditorIndex++;
                 } catch (error: any) {
                     window.showErrorMessage(error.message ?? 'Unknown Exception');
                 }
